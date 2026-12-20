@@ -36,7 +36,9 @@
 
   /* 촬영·보기 공통 */
   video, canvas.stage { position: fixed; inset: 0; width: 100%; height: 100%; object-fit: contain; background: #000; }
-  canvas.stage.mirror { transform: scaleX(-1); }
+  /* 화면을 90도 돌려서 보여줄 때: 가로·세로 길이를 맞바꿔 가운데에 놓는다 */
+  video.turned, canvas.stage.turned { inset: auto; top: 50%; left: 50%; width: 100vh; height: 100vw;
+    width: 100dvh; height: 100dvw; }
   .top, .bar { position: fixed; left: 0; right: 0; display: flex; gap: 10px; align-items: center; font-size: 14px;
     transition: opacity .3s; }
   .top { top: 0; padding: calc(12px + env(safe-area-inset-top)) 14px 12px;
@@ -82,6 +84,8 @@
   <div class="bar">
     <div class="status"><span class="dot" id="camDot"></span><span id="camStatus">준비 중…</span></div>
     <button id="quality">화질</button>
+    <button id="land">가로</button>
+    <button id="upside">뒤집기</button>
     <button id="flip">카메라 전환</button>
     <a class="btnlink" href="./">처음으로</a>
   </div>
@@ -100,6 +104,7 @@
   </div>
   <div class="bar" id="viewBar">
     <div class="status" id="viewStatus"></div>
+    <button id="turn">화면 돌리기</button>
     <button id="mirror">좌우 반전</button>
     <button id="full">전체 화면</button>
     <a class="btnlink" href="./">처음으로</a>
@@ -167,6 +172,23 @@
     let level = parseInt(localStorage.getItem('delaycam.level'), 10);
     if (!(level >= 0 && level < LEVELS.length)) level = 1;
     let frameId = 0, sent = 0, busy = false, camError = '';
+    // 가로 모드: 세로로 찍힌 화면(화면 회전 잠금 상태로 폰을 눕힌 경우)을 돌려서 가로로 보낸다
+    let landscape = localStorage.getItem('delaycam.landscape') !== '0';
+    let upside = localStorage.getItem('delaycam.upside') === '1';
+    function turnAngle() {
+      const tall = video.videoHeight > video.videoWidth;
+      return ((landscape && tall ? -90 : 0) + (upside ? 180 : 0) + 360) % 360;
+    }
+    function showTurn() {
+      $('land').textContent = '가로: ' + (landscape ? '켬' : '끔');
+      $('land').classList.toggle('on', landscape);
+      $('upside').classList.toggle('on', upside);
+      const a = turnAngle();
+      video.classList.toggle('turned', a % 180 !== 0);
+      video.style.transform = a % 180 !== 0 ? `translate(-50%, -50%) rotate(${a}deg)` : a ? `rotate(${a}deg)` : '';
+    }
+    video.addEventListener('resize', showTurn);
+    video.addEventListener('loadedmetadata', showTurn);
 
     // 번호는 이 기기에 기억해 두고 다음에도 같은 번호를 쓴다
     let code = localStorage.getItem('delaycam.myCode');
@@ -222,7 +244,8 @@
 
     function fakeStream() {
       const c = document.createElement('canvas');
-      c.width = 1280; c.height = 720;
+      const tall = new URLSearchParams(location.search).get('test') === 'tall'; // 세로로 찍힌 경우 시험용
+      c.width = tall ? 720 : 1280; c.height = tall ? 1280 : 720;
       const x = c.getContext('2d');
       setInterval(() => {
         const t = performance.now();
@@ -239,9 +262,17 @@
         const w = video.videoWidth, h = video.videoHeight;
         if (!w || !h) return resolve(null);
         const scale = Math.min(1, LEVELS[level].width / Math.max(w, h));
-        const cw = Math.round(w * scale), ch = Math.round(h * scale);
+        const dw = Math.round(w * scale), dh = Math.round(h * scale); // 돌리기 전 크기
+        const a = turnAngle();
+        const cw = a % 180 ? dh : dw, ch = a % 180 ? dw : dh;         // 돌린 뒤 크기
         if (canvas.width !== cw || canvas.height !== ch) { canvas.width = cw; canvas.height = ch; }
-        ctx.drawImage(video, 0, 0, cw, ch);
+        ctx.setTransform(1, 0, 0, 1, 0, 0);
+        if (a) {
+          ctx.translate(cw / 2, ch / 2);
+          ctx.rotate(a * Math.PI / 180);
+          ctx.translate(-dw / 2, -dh / 2);
+        }
+        ctx.drawImage(video, 0, 0, dw, dh);
         canvas.toBlob(resolve, 'image/jpeg', LEVELS[level].quality);
       });
     }
@@ -302,6 +333,17 @@
       sent = 0;
     }, 1000);
 
+    $('land').onclick = () => {
+      landscape = !landscape;
+      localStorage.setItem('delaycam.landscape', landscape ? '1' : '0');
+      showTurn();
+    };
+    $('upside').onclick = () => {
+      upside = !upside;
+      localStorage.setItem('delaycam.upside', upside ? '1' : '0');
+      showTurn();
+    };
+    showTurn();
     $('flip').onclick = () => { facing = facing === 'environment' ? 'user' : 'environment'; startStream(); };
     $('quality').onclick = () => {
       level = (level + 1) % LEVELS.length;
@@ -430,7 +472,19 @@
     }
     connect();
 
-    $('mirror').onclick = () => { stage.classList.toggle('mirror'); $('mirror').classList.toggle('on'); };
+    // 보는 화면을 90도씩 돌리기 (화면 회전 잠금 상태로 기기를 눕혀 볼 때)
+    let turn = parseInt(localStorage.getItem('delaycam.viewTurn'), 10) || 0;
+    let mirrored = false;
+    function showStage() {
+      const side = turn % 180 !== 0;
+      stage.classList.toggle('turned', side);
+      stage.style.transform = (side ? 'translate(-50%, -50%) ' : '') + `rotate(${turn}deg)` + (mirrored ? ' scaleX(-1)' : '');
+      $('turn').classList.toggle('on', turn !== 0);
+      $('mirror').classList.toggle('on', mirrored);
+    }
+    $('turn').onclick = () => { turn = (turn + 90) % 360; localStorage.setItem('delaycam.viewTurn', turn); showStage(); };
+    $('mirror').onclick = () => { mirrored = !mirrored; showStage(); };
+    showStage();
     $('full').onclick = () => {
       const el = document.documentElement;
       if (document.fullscreenElement) document.exitFullscreen();
