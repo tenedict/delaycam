@@ -1,0 +1,168 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>딜레이캠 · 촬영</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: #000; color: #fff;
+    font-family: -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", sans-serif; }
+  video { position: fixed; inset: 0; width: 100%; height: 100%; object-fit: contain; background: #000; }
+  .bar { position: fixed; left: 0; right: 0; bottom: 0; padding: 12px 14px calc(12px + env(safe-area-inset-bottom));
+    display: flex; gap: 10px; align-items: center; flex-wrap: wrap; background: linear-gradient(transparent, rgba(0,0,0,.75)); }
+  .status { flex: 1; min-width: 180px; font-size: 14px; }
+  .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; background: #777; margin-right: 6px; }
+  .dot.on { background: #ff3b30; }
+  button, a.home { font: inherit; font-size: 14px; color: #fff; background: rgba(255,255,255,.16); border: 0;
+    border-radius: 10px; padding: 10px 14px; text-decoration: none; }
+  .msg { position: fixed; inset: 0; display: none; align-items: center; justify-content: center; text-align: center;
+    padding: 24px; font-size: 16px; line-height: 1.6; background: #111418; }
+  .msg.show { display: flex; }
+  .msg button { background: #2b6ef2; font-size: 17px; padding: 14px 22px; margin-top: 16px; }
+</style>
+</head>
+<body>
+<video id="video" playsinline muted autoplay></video>
+<div class="bar">
+  <div class="status"><span class="dot" id="dot"></span><span id="statusText">카메라 준비 중…</span></div>
+  <button id="quality">화질</button>
+  <button id="flip">카메라 전환</button>
+  <a class="home" href="/">처음으로</a>
+</div>
+<div class="msg" id="msg"><div><div id="msgText"></div><button id="retry">다시 시도</button></div></div>
+
+<script>
+  // 화질 단계: 버튼으로 바꿀 수 있고, 와이파이가 느리면 "보통"이 덜 끊깁니다.
+  const LEVELS = [
+    { name: '보통', width: 960, quality: 0.6 },
+    { name: '좋음', width: 1280, quality: 0.8 },
+    { name: '최고', width: 1920, quality: 0.85 },
+  ];
+  const FPS = 30;            // 1초에 보내는 장면 수
+  const MAX_IN_FLIGHT = 3;   // 동시에 보내는 장면 수 (밀리면 그 장면은 건너뜀)
+
+  const video = document.getElementById('video');
+  const dot = document.getElementById('dot');
+  const statusText = document.getElementById('statusText');
+  const msg = document.getElementById('msg');
+  const msgText = document.getElementById('msgText');
+  const qualityBtn = document.getElementById('quality');
+  const canvas = document.createElement('canvas');
+  const ctx = canvas.getContext('2d');
+  const camId = Math.random().toString(36).slice(2);
+  let stream = null;
+  let facing = 'environment';
+  let level = parseInt(localStorage.getItem('delaycam.level'), 10);
+  if (!(level >= 0 && level < LEVELS.length)) level = 1;
+  let sent = 0, failed = 0, inFlight = 0;
+
+  function showMsg(text) { msgText.textContent = text; msg.classList.add('show'); }
+  function showLevel() { qualityBtn.textContent = '화질: ' + LEVELS[level].name; }
+
+  async function start() {
+    msg.classList.remove('show');
+    showLevel();
+    if (!window.isSecureContext || !navigator.mediaDevices) {
+      // http 주소에서는 카메라가 막히므로 https 주소로 옮겨 준다
+      try {
+        const info = await (await fetch('/info')).json();
+        location.replace(`https://${location.hostname}:${info.httpsPort}/camera`);
+      } catch (e) {
+        showMsg('이 주소에서는 카메라를 쓸 수 없습니다. 처음 화면에 적힌 https 주소로 열어 주세요.');
+      }
+      return;
+    }
+    try {
+      if (stream) stream.getTracks().forEach(t => t.stop());
+      const wide = LEVELS[level].width > 1280;
+      stream = await navigator.mediaDevices.getUserMedia({
+        audio: false,
+        video: {
+          facingMode: facing,
+          width: { ideal: wide ? 1920 : 1280 },
+          height: { ideal: wide ? 1080 : 720 },
+          frameRate: { ideal: FPS },
+        },
+      });
+      video.srcObject = stream;
+      await video.play();
+      keepAwake();
+    } catch (e) {
+      showMsg('카메라를 켜지 못했습니다. 브라우저에서 카메라 사용을 허용했는지 확인해 주세요. (' + e.name + ')');
+    }
+  }
+
+  function grabFrame() {
+    return new Promise(resolve => {
+      const w = video.videoWidth, h = video.videoHeight;
+      if (!w || !h) return resolve(null);
+      const scale = Math.min(1, LEVELS[level].width / Math.max(w, h));
+      const cw = Math.round(w * scale), ch = Math.round(h * scale);
+      if (canvas.width !== cw || canvas.height !== ch) { canvas.width = cw; canvas.height = ch; }
+      ctx.drawImage(video, 0, 0, cw, ch);
+      canvas.toBlob(resolve, 'image/jpeg', LEVELS[level].quality);
+    });
+  }
+
+  // 장면 하나를 찍어 보낸다. 찍은 시각을 함께 보내서, 받는 쪽이 찍힌 간격 그대로 재생하게 한다.
+  async function sendFrame() {
+    if (inFlight >= MAX_IN_FLIGHT) return;
+    inFlight++;
+    const shotAt = performance.now();
+    try {
+      const blob = await grabFrame();
+      if (blob) {
+        const r = await fetch('/frame', {
+          method: 'POST', body: blob,
+          headers: { 'Content-Type': 'image/jpeg', 'X-Cam': camId, 'X-Shot-At': shotAt.toFixed(1) },
+        });
+        if (!r.ok) throw new Error('send failed');
+        sent++; failed = 0;
+      }
+    } catch (e) {
+      failed++;
+    } finally {
+      inFlight--;
+    }
+  }
+
+  // 카메라가 새 장면을 내놓을 때마다 보낸다 (지원하지 않는 브라우저는 일정 간격으로)
+  let lastTick = 0;
+  if ('requestVideoFrameCallback' in HTMLVideoElement.prototype) {
+    const onFrame = (now) => {
+      if (now - lastTick >= 1000 / FPS - 5) { lastTick = now; sendFrame(); }
+      video.requestVideoFrameCallback(onFrame);
+    };
+    video.requestVideoFrameCallback(onFrame);
+  } else {
+    setInterval(sendFrame, 1000 / FPS);
+  }
+
+  setInterval(() => {
+    const live = sent > 0;
+    dot.className = 'dot' + (live ? ' on' : '');
+    statusText.textContent = failed > 3 ? '연결이 끊겼습니다. 다시 연결 중…'
+      : live ? `촬영 중 · 초당 ${sent}장` + (sent < 20 ? ' (느리면 화질을 낮춰 보세요)' : '') : '카메라 준비 중…';
+    sent = 0;
+  }, 1000);
+
+  let wakeLock = null;
+  async function keepAwake() {
+    try { if ('wakeLock' in navigator) wakeLock = await navigator.wakeLock.request('screen'); } catch (e) {}
+  }
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') keepAwake(); });
+
+  document.getElementById('flip').onclick = () => { facing = facing === 'environment' ? 'user' : 'environment'; start(); };
+  qualityBtn.onclick = () => {
+    level = (level + 1) % LEVELS.length;
+    localStorage.setItem('delaycam.level', level);
+    start();
+  };
+  document.getElementById('retry').onclick = start;
+
+  start();
+</script>
+</body>
+</html>

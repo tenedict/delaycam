@@ -1,0 +1,453 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>딜레이캠</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: #000; color: #fff;
+    font-family: -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", sans-serif; }
+  button, a.btnlink { font: inherit; font-size: 14px; color: #fff; background: rgba(255,255,255,.16); border: 0;
+    border-radius: 10px; padding: 10px 14px; text-decoration: none; touch-action: manipulation; }
+  button.on { background: #2b6ef2; }
+  .screen { display: none; }
+  .screen.show { display: block; }
+
+  /* 처음 화면 */
+  #home { min-height: 100%; background: #111418; }
+  #home main { max-width: 520px; margin: 0 auto; padding: 40px 20px; line-height: 1.5; }
+  #home h1 { font-size: 28px; margin: 0 0 4px; }
+  #home .sub { color: #9aa4af; margin: 0 0 28px; }
+  .big { display: block; width: 100%; padding: 22px 16px; border-radius: 14px; font-size: 18px; font-weight: 600;
+    background: #2b6ef2; margin-bottom: 12px; }
+  .big.alt { background: #1f262e; border: 1px solid #36404b; }
+  .big small { display: block; font-weight: 400; font-size: 13px; opacity: .8; margin-top: 4px; }
+  .join { display: none; margin-top: 8px; }
+  .join.show { display: block; }
+  .join label { display: block; font-size: 14px; color: #9aa4af; margin-bottom: 8px; }
+  .join input { width: 100%; font: inherit; font-size: 32px; letter-spacing: .3em; text-align: center; padding: 14px;
+    border-radius: 12px; border: 1px solid #36404b; background: #0c0f12; color: #fff; margin-bottom: 12px;
+    font-variant-numeric: tabular-nums; }
+  .err { color: #ff8a80; font-size: 14px; min-height: 1.5em; margin-top: 8px; }
+
+  /* 촬영·보기 공통 */
+  video, canvas.stage { position: fixed; inset: 0; width: 100%; height: 100%; object-fit: contain; background: #000; }
+  canvas.stage.mirror { transform: scaleX(-1); }
+  .top, .bar { position: fixed; left: 0; right: 0; display: flex; gap: 10px; align-items: center; font-size: 14px;
+    transition: opacity .3s; }
+  .top { top: 0; padding: calc(12px + env(safe-area-inset-top)) 14px 12px;
+    background: linear-gradient(rgba(0,0,0,.75), transparent); }
+  .bar { bottom: 0; padding: 12px 14px calc(12px + env(safe-area-inset-bottom)); flex-wrap: wrap;
+    background: linear-gradient(transparent, rgba(0,0,0,.75)); }
+  .hide { opacity: 0; pointer-events: none; }
+  .top b { min-width: 3.6em; text-align: center; font-size: 18px; font-variant-numeric: tabular-nums; }
+  .top input[type=range] { flex: 1; min-width: 80px; }
+  .top .step { font-size: 20px; line-height: 1; padding: 8px 16px; }
+  .status { flex: 1; min-width: 160px; }
+  .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; background: #777; margin-right: 6px; }
+  .dot.on { background: #ff3b30; }
+  .code { font-size: 22px; font-weight: 700; letter-spacing: .15em; font-variant-numeric: tabular-nums; }
+  .center { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; text-align: center;
+    color: #9aa4af; font-size: 16px; padding: 24px; line-height: 1.6; pointer-events: none; }
+</style>
+</head>
+<body>
+
+<!-- 처음 화면 -->
+<div class="screen show" id="home">
+  <main>
+    <h1>딜레이캠</h1>
+    <p class="sub">한 기기로 찍고, 다른 기기에서 몇 초 늦게 봅니다.</p>
+    <button class="big" id="goCam">촬영하기<small>이 기기의 카메라 사용</small></button>
+    <button class="big alt" id="goView">보기<small>촬영 기기에 뜬 번호 입력</small></button>
+    <div class="join" id="join">
+      <label for="codeInput">촬영 기기 화면에 뜬 번호 6자리</label>
+      <input id="codeInput" inputmode="numeric" pattern="[0-9]*" maxlength="6" autocomplete="off" placeholder="000000">
+      <button class="big" id="joinBtn">연결</button>
+    </div>
+    <div class="err" id="homeErr"></div>
+  </main>
+</div>
+
+<!-- 촬영 화면 -->
+<div class="screen" id="cam">
+  <video id="video" playsinline muted autoplay></video>
+  <div class="top">
+    <span>번호</span><span class="code" id="camCode">······</span>
+  </div>
+  <div class="bar">
+    <div class="status"><span class="dot" id="camDot"></span><span id="camStatus">준비 중…</span></div>
+    <button id="quality">화질</button>
+    <button id="flip">카메라 전환</button>
+    <a class="btnlink" href="./">처음으로</a>
+  </div>
+</div>
+
+<!-- 보는 화면 -->
+<div class="screen" id="view">
+  <div class="center" id="viewMsg">연결 중…</div>
+  <canvas class="stage" id="stage"></canvas>
+  <div class="top" id="viewTop">
+    <span>지연</span>
+    <button class="step" id="minus" aria-label="0.1초 줄이기">−</button>
+    <b id="delayVal">2.0초</b>
+    <button class="step" id="plus" aria-label="0.1초 늘리기">+</button>
+    <input id="range" type="range" min="0" max="10" step="0.1" value="2" aria-label="지연 시간">
+  </div>
+  <div class="bar" id="viewBar">
+    <div class="status" id="viewStatus"></div>
+    <button id="mirror">좌우 반전</button>
+    <button id="full">전체 화면</button>
+    <a class="btnlink" href="./">처음으로</a>
+  </div>
+</div>
+
+<script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const ID_PREFIX = 'delaycam-v1-';       // 연결 서비스에서 두 기기가 서로를 찾을 때 쓰는 이름 앞부분
+  const CHUNK = 16 * 1024;                // 한 번에 보내는 조각 크기
+  const HEADER = 16;                      // 조각 앞에 붙는 꼬리표 크기
+  const MAX_BUFFERED = 1.5 * 1024 * 1024; // 전송이 이만큼 밀리면 그 장면은 건너뜀
+  const FPS = 30;
+  const LEVELS = [
+    { name: '보통', width: 960, quality: 0.6 },
+    { name: '좋음', width: 1280, quality: 0.8 },
+    { name: '최고', width: 1920, quality: 0.85 },
+  ];
+  const TEST = new URLSearchParams(location.search).has('test'); // 카메라 없이 시험할 때 쓰는 가짜 화면
+
+  function show(id) {
+    for (const s of document.querySelectorAll('.screen')) s.classList.toggle('show', s.id === id);
+  }
+  async function keepAwake() {
+    try { if ('wakeLock' in navigator) await navigator.wakeLock.request('screen'); } catch (e) {}
+  }
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') keepAwake(); });
+
+  function peerErrorText(e) {
+    switch (e && e.type) {
+      case 'peer-unavailable': return '그 번호로 촬영 중인 기기를 찾지 못했습니다. 번호를 확인해 주세요.';
+      case 'unavailable-id': return '번호가 겹쳤습니다. 다시 시도해 주세요.';
+      case 'network': case 'server-error': case 'socket-error': case 'socket-closed':
+        return '인터넷 연결을 확인해 주세요.';
+      case 'browser-incompatible': return '이 브라우저에서는 쓸 수 없습니다.';
+      default: return '연결하지 못했습니다. (' + ((e && e.type) || e) + ')';
+    }
+  }
+
+  // ───────────── 처음 화면 ─────────────
+  const codeInput = $('codeInput');
+  codeInput.value = localStorage.getItem('delaycam.lastCode') || '';
+  $('goCam').onclick = startCamera;
+  $('goView').onclick = () => { $('join').classList.add('show'); codeInput.focus(); };
+  $('joinBtn').onclick = () => {
+    const code = codeInput.value.replace(/\D/g, '');
+    if (code.length !== 6) { $('homeErr').textContent = '번호 6자리를 입력해 주세요.'; return; }
+    startViewer(code);
+  };
+  codeInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') $('joinBtn').click(); });
+
+  // ───────────── 촬영 ─────────────
+  function startCamera() {
+    if (typeof Peer === 'undefined') { $('homeErr').textContent = '인터넷 연결을 확인하고 새로고침해 주세요.'; return; }
+    show('cam');
+    keepAwake();
+    const video = $('video');
+    const canvas = document.createElement('canvas');
+    const ctx = canvas.getContext('2d');
+    const conns = new Set();
+    let stream = null;
+    let facing = 'environment';
+    let level = parseInt(localStorage.getItem('delaycam.level'), 10);
+    if (!(level >= 0 && level < LEVELS.length)) level = 1;
+    let frameId = 0, sent = 0, busy = false, camError = '';
+
+    // 번호는 이 기기에 기억해 두고 다음에도 같은 번호를 쓴다
+    let code = localStorage.getItem('delaycam.myCode');
+    function newCode() {
+      const n = crypto.getRandomValues(new Uint32Array(1))[0] % 1000000;
+      code = String(n).padStart(6, '0');
+      localStorage.setItem('delaycam.myCode', code);
+    }
+    if (!/^\d{6}$/.test(code || '')) newCode();
+
+    let peer;
+    function openPeer() {
+      peer = new Peer(ID_PREFIX + code);
+      peer.on('open', () => { $('camCode').textContent = code; });
+      peer.on('connection', (conn) => {
+        conn.on('open', () => conns.add(conn));
+        conn.on('close', () => conns.delete(conn));
+        conn.on('error', () => conns.delete(conn));
+      });
+      peer.on('disconnected', () => { setTimeout(() => { if (!peer.destroyed) peer.reconnect(); }, 2000); });
+      peer.on('error', (e) => {
+        if (e.type === 'unavailable-id') { peer.destroy(); newCode(); openPeer(); return; }
+        if (e.type !== 'peer-unavailable') camError = peerErrorText(e);
+      });
+    }
+    openPeer();
+
+    async function startStream() {
+      $('quality').textContent = '화질: ' + LEVELS[level].name;
+      try {
+        if (stream) stream.getTracks().forEach((t) => t.stop());
+        if (TEST) {
+          stream = fakeStream();
+        } else {
+          const wide = LEVELS[level].width > 1280;
+          stream = await navigator.mediaDevices.getUserMedia({
+            audio: false,
+            video: {
+              facingMode: facing,
+              width: { ideal: wide ? 1920 : 1280 },
+              height: { ideal: wide ? 1080 : 720 },
+              frameRate: { ideal: FPS },
+            },
+          });
+        }
+        video.srcObject = stream;
+        await video.play();
+        camError = '';
+      } catch (e) {
+        camError = '카메라를 켜지 못했습니다. 카메라 사용을 허용해 주세요. (' + e.name + ')';
+      }
+    }
+
+    function fakeStream() {
+      const c = document.createElement('canvas');
+      c.width = 1280; c.height = 720;
+      const x = c.getContext('2d');
+      setInterval(() => {
+        const t = performance.now();
+        x.fillStyle = '#123'; x.fillRect(0, 0, c.width, c.height);
+        x.fillStyle = '#fc3'; x.fillRect((t / 4) % c.width, 500, 80, 80);
+        x.fillStyle = '#fff'; x.font = '120px monospace';
+        x.fillText((t / 1000).toFixed(2), 80, 300);
+      }, 33);
+      return c.captureStream(30);
+    }
+
+    function grab() {
+      return new Promise((resolve) => {
+        const w = video.videoWidth, h = video.videoHeight;
+        if (!w || !h) return resolve(null);
+        const scale = Math.min(1, LEVELS[level].width / Math.max(w, h));
+        const cw = Math.round(w * scale), ch = Math.round(h * scale);
+        if (canvas.width !== cw || canvas.height !== ch) { canvas.width = cw; canvas.height = ch; }
+        ctx.drawImage(video, 0, 0, cw, ch);
+        canvas.toBlob(resolve, 'image/jpeg', LEVELS[level].quality);
+      });
+    }
+
+    // 장면 하나를 찍어서, 찍은 시각 꼬리표를 붙여 조각조각 보낸다
+    async function sendFrame() {
+      if (busy || conns.size === 0) return;
+      busy = true;
+      try {
+        const shotAt = performance.now();
+        const blob = await grab();
+        if (!blob) return;
+        const data = new Uint8Array(await blob.arrayBuffer());
+        const count = Math.ceil(data.length / CHUNK);
+        const id = frameId++;
+        let delivered = false;
+        for (const conn of conns) {
+          const dc = conn.dataChannel;
+          if (!dc || dc.readyState !== 'open') { conns.delete(conn); continue; }
+          if (dc.bufferedAmount > MAX_BUFFERED) continue;
+          for (let i = 0; i < count; i++) {
+            const part = data.subarray(i * CHUNK, (i + 1) * CHUNK);
+            const msg = new Uint8Array(HEADER + part.length);
+            const dv = new DataView(msg.buffer);
+            dv.setUint32(0, id);
+            dv.setUint16(4, i);
+            dv.setUint16(6, count);
+            dv.setFloat64(8, shotAt);
+            msg.set(part, HEADER);
+            dc.send(msg.buffer);
+          }
+          delivered = true;
+        }
+        if (delivered) sent++;
+      } catch (e) {
+        // 보내다 끊긴 연결은 다음 장면에서 걸러진다
+      } finally {
+        busy = false;
+      }
+    }
+
+    let lastTick = 0;
+    if (!TEST && 'requestVideoFrameCallback' in HTMLVideoElement.prototype) {
+      const onFrame = (now) => {
+        if (now - lastTick >= 1000 / FPS - 5) { lastTick = now; sendFrame(); }
+        video.requestVideoFrameCallback(onFrame);
+      };
+      video.requestVideoFrameCallback(onFrame);
+    } else {
+      setInterval(sendFrame, 1000 / FPS);
+    }
+
+    setInterval(() => {
+      $('camDot').className = 'dot' + (sent > 0 ? ' on' : '');
+      $('camStatus').textContent = camError ? camError
+        : conns.size === 0 ? '보는 기기를 기다리는 중… 위 번호를 입력하세요'
+        : `보는 기기 ${conns.size}대 · 초당 ${sent}장` + (sent < 20 ? ' (끊기면 화질을 낮춰 보세요)' : '');
+      sent = 0;
+    }, 1000);
+
+    $('flip').onclick = () => { facing = facing === 'environment' ? 'user' : 'environment'; startStream(); };
+    $('quality').onclick = () => {
+      level = (level + 1) % LEVELS.length;
+      localStorage.setItem('delaycam.level', level);
+      startStream();
+    };
+    startStream();
+  }
+
+  // ───────────── 보기 ─────────────
+  function startViewer(code) {
+    if (typeof Peer === 'undefined') { $('homeErr').textContent = '인터넷 연결을 확인하고 새로고침해 주세요.'; return; }
+    localStorage.setItem('delaycam.lastCode', code);
+    show('view');
+    keepAwake();
+    const stage = $('stage');
+    const ctx = stage.getContext('2d');
+    const msg = $('viewMsg');
+    const queue = [];          // 받은 장면들: { shotAt, blob, bitmap, decoding }
+    let partial = null;        // 조각을 모으는 중인 장면
+    let offset = Infinity;     // 촬영 기기 시계 → 이 기기 시계 환산값
+    let lastArrival = 0;
+    let shown = 0;
+
+    const saved = parseFloat(localStorage.getItem('delaycam.delay'));
+    let delay = Number.isFinite(saved) ? saved : 2;
+    function setDelay(d) {
+      delay = Math.min(10, Math.max(0, Math.round(d * 10) / 10));
+      $('delayVal').textContent = delay.toFixed(1) + '초';
+      $('range').value = delay;
+      localStorage.setItem('delaycam.delay', delay);
+    }
+    setDelay(delay);
+    $('range').oninput = () => setDelay(parseFloat($('range').value));
+    $('minus').onclick = () => setDelay(delay - 0.1);
+    $('plus').onclick = () => setDelay(delay + 0.1);
+
+    function onChunk(buf) {
+      if (!(buf instanceof ArrayBuffer) || buf.byteLength <= HEADER) return;
+      const dv = new DataView(buf);
+      const id = dv.getUint32(0), index = dv.getUint16(4), count = dv.getUint16(6), shotAt = dv.getFloat64(8);
+      if (!partial || partial.id !== id) partial = { id, count, shotAt, parts: [], got: 0 };
+      if (index !== partial.got) { partial = null; return; } // 조각이 빠졌으면 그 장면은 버린다
+      partial.parts.push(new Uint8Array(buf, HEADER));
+      partial.got++;
+      if (partial.got === partial.count) {
+        const now = performance.now();
+        if (now - lastArrival > 2000) offset = Infinity; // 촬영이 다시 시작됐으면 시계를 새로 맞춘다
+        // 가장 빨리 도착한 장면을 기준으로 삼고, 두 기기 시계가 어긋나는 것은 천천히 따라간다
+        offset = Math.min(offset + 0.02, now - partial.shotAt);
+        lastArrival = now;
+        queue.push({ shotAt: partial.shotAt, blob: new Blob(partial.parts, { type: 'image/jpeg' }), bitmap: null, decoding: false });
+        partial = null;
+      }
+    }
+
+    // 화면을 그릴 때마다: 곧 보여줄 장면은 미리 풀어 두고, 보여줄 시각이 된 장면 중 가장 새것을 그린다
+    function draw() {
+      const now = performance.now();
+      const lag = delay * 1000;
+      let ready = -1;
+      for (let i = 0; i < queue.length; i++) {
+        const f = queue[i];
+        const playAt = f.shotAt + offset + lag;
+        if (!f.decoding && playAt - now < 250) {
+          f.decoding = true;
+          createImageBitmap(f.blob).then((b) => { f.bitmap = b; f.blob = null; }, () => { f.failed = true; });
+        }
+        if (playAt <= now && f.bitmap) ready = i;
+        if (playAt > now) break;
+      }
+      if (ready >= 0) {
+        const f = queue[ready];
+        if (stage.width !== f.bitmap.width || stage.height !== f.bitmap.height) {
+          stage.width = f.bitmap.width; stage.height = f.bitmap.height;
+        }
+        ctx.drawImage(f.bitmap, 0, 0);
+        shown++;
+        msg.style.display = 'none';
+        for (const old of queue.splice(0, ready + 1)) if (old.bitmap) old.bitmap.close();
+      }
+      // 풀기에 실패했거나 너무 오래된 장면은 정리한다
+      while (queue.length && (queue[0].failed || queue[0].shotAt + offset + lag < now - 1000)) {
+        const old = queue.shift();
+        if (old.bitmap) old.bitmap.close();
+      }
+      requestAnimationFrame(draw);
+    }
+    requestAnimationFrame(draw);
+
+    setInterval(() => {
+      $('viewStatus').textContent = shown ? `초당 ${shown}장` : '';
+      shown = 0;
+    }, 1000);
+
+    let peer, retryTimer;
+    function connect() {
+      clearTimeout(retryTimer);
+      if (peer) peer.destroy();
+      peer = new Peer();
+      peer.on('open', () => {
+        const conn = peer.connect(ID_PREFIX + code, { serialization: 'raw', reliable: true });
+        conn.on('open', () => {
+          if (conn.dataChannel) conn.dataChannel.binaryType = 'arraybuffer';
+          msg.textContent = `연결됨. ${delay.toFixed(1)}초 뒤부터 화면이 나옵니다…`;
+        });
+        conn.on('data', onChunk);
+        conn.on('close', retry);
+        conn.on('error', retry);
+      });
+      peer.on('error', (e) => {
+        msg.style.display = '';
+        msg.textContent = peerErrorText(e) + ' 다시 연결하는 중…';
+        retry();
+      });
+    }
+    function retry() {
+      clearTimeout(retryTimer);
+      retryTimer = setTimeout(() => {
+        if (performance.now() - lastArrival > 3000) {
+          msg.style.display = '';
+          if (!msg.textContent.includes('다시 연결')) msg.textContent = '연결이 끊겼습니다. 다시 연결하는 중…';
+        }
+        connect();
+      }, 2500);
+    }
+    connect();
+
+    $('mirror').onclick = () => { stage.classList.toggle('mirror'); $('mirror').classList.toggle('on'); };
+    $('full').onclick = () => {
+      const el = document.documentElement;
+      if (document.fullscreenElement) document.exitFullscreen();
+      else if (el.requestFullscreen) el.requestFullscreen();
+    };
+
+    // 화면을 건드리지 않으면 위아래 조작 막대를 숨긴다
+    let hideTimer;
+    function wake() {
+      $('viewTop').classList.remove('hide'); $('viewBar').classList.remove('hide');
+      clearTimeout(hideTimer);
+      hideTimer = setTimeout(() => { $('viewTop').classList.add('hide'); $('viewBar').classList.add('hide'); }, 4000);
+    }
+    ['pointermove', 'pointerdown', 'keydown'].forEach((e) => document.addEventListener(e, wake));
+    wake();
+  }
+})();
+</script>
+</body>
+</html>

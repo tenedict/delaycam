@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>딜레이캠</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", sans-serif;
+    background: #111418; color: #eef1f4; line-height: 1.5; }
+  main { max-width: 640px; margin: 0 auto; padding: 32px 20px 48px; }
+  h1 { font-size: 28px; margin: 0 0 4px; }
+  .sub { color: #9aa4af; margin: 0 0 28px; }
+  .btns { display: grid; gap: 12px; grid-template-columns: 1fr 1fr; }
+  a.btn { display: block; padding: 22px 16px; border-radius: 14px; text-decoration: none; text-align: center;
+    font-size: 18px; font-weight: 600; color: #fff; background: #2b6ef2; }
+  a.btn.alt { background: #1f262e; border: 1px solid #36404b; }
+  a.btn small { display: block; font-weight: 400; font-size: 13px; opacity: .8; margin-top: 4px; }
+  h2 { font-size: 16px; margin: 36px 0 10px; color: #c9d1d9; }
+  .card { background: #1a2027; border: 1px solid #2a323b; border-radius: 12px; padding: 14px 16px; margin-bottom: 10px; }
+  .card .label { font-size: 13px; color: #9aa4af; }
+  .card .addr { font-family: ui-monospace, Menlo, monospace; font-size: 17px; word-break: break-all; user-select: all; }
+  .note { font-size: 13px; color: #9aa4af; margin-top: 6px; }
+  .status { margin-top: 24px; font-size: 14px; color: #9aa4af; }
+  .dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: #5b6570; margin-right: 6px; }
+  .dot.on { background: #2ecc71; }
+</style>
+</head>
+<body>
+<main>
+  <h1>딜레이캠</h1>
+  <p class="sub">한 기기로 찍고, 다른 기기에서 2초 늦게 봅니다.</p>
+
+  <div class="btns">
+    <a class="btn" id="camBtn" href="/camera">촬영하기<small>이 기기의 카메라 사용</small></a>
+    <a class="btn alt" href="/view">보기<small>2초 늦은 화면</small></a>
+  </div>
+
+  <div class="status"><span class="dot" id="dot"></span><span id="statusText">확인 중…</span></div>
+
+  <h2>다른 기기에서 열 주소 (같은 와이파이)</h2>
+  <div class="card">
+    <div class="label">다른 기기에서 <b>보기</b></div>
+    <div class="addr" id="viewAddr">…</div>
+  </div>
+  <div class="card">
+    <div class="label">다른 기기(휴대폰 등)로 <b>촬영하기</b></div>
+    <div class="addr" id="camAddr">…</div>
+    <div class="note">처음 열면 "연결이 비공개가 아닙니다" 같은 경고가 뜹니다. 내 컴퓨터로 가는 주소라 괜찮으니
+      "세부사항 보기 → 이 웹사이트 방문"(아이폰) 또는 "고급 → 계속 진행"(안드로이드)을 누르세요.</div>
+  </div>
+</main>
+<script>
+  async function refresh() {
+    try {
+      const info = await (await fetch('/info')).json();
+      const ip = info.addresses[0];
+      const host = (location.hostname === 'localhost' || location.hostname === '127.0.0.1') ? ip : location.hostname;
+      document.getElementById('viewAddr').textContent = host ? `http://${host}:${info.httpPort}/view` : '와이파이 주소를 찾지 못했습니다';
+      document.getElementById('camAddr').textContent = host ? `https://${host}:${info.httpsPort}/camera` : '와이파이 주소를 찾지 못했습니다';
+      document.getElementById('dot').className = 'dot' + (info.cameraLive ? ' on' : '');
+      document.getElementById('statusText').textContent =
+        (info.cameraLive ? '촬영 중' : '아직 촬영 중인 기기가 없습니다') + ` · 보는 화면 ${info.viewers}개`;
+      // 휴대폰 등에서 http로 들어온 경우 카메라는 https 주소에서만 켜진다
+      if (!window.isSecureContext) {
+        document.getElementById('camBtn').href = `https://${location.hostname}:${info.httpsPort}/camera`;
+      }
+    } catch (e) {
+      document.getElementById('statusText').textContent = '딜레이캠이 꺼져 있습니다';
+    }
+  }
+  refresh();
+  setInterval(refresh, 2000);
+</script>
+</body>
+</html>
